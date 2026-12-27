@@ -388,13 +388,13 @@ int get_modprobe_path(char *buf, size_t buf_size)
 	return EXIT_SUCCESS;
 }
 
+/* clang-format off */
 /*
  * The first 16 bytes of kernel _text. Must be collected on a live boot via gdb, tested on:
  *  1. Dozens of v6.x.x defconfig kernels,
  *  2. Ubuntu 6.12.28, 6.10.11, 6.6.89,
  *  3. Debian 6.12.25, 6.11.6, 6.1.10.
  */
-/* clang-format off */
 #define KERNEL_TEXT_PATTERNS                                                  \
 	{ "\x49\x89\xf7\x48\x8d\x25\x4e\x3f\xa0\x01\xb9\x01\x01\x00\xc0\x48", \
 	  "\x49\x89\xf7\x48\x8d\x25\x4e\x3f\xa0\x01\x48\x8d\x3d\xef\xff\xff", \
@@ -409,10 +409,9 @@ int get_modprobe_path(char *buf, size_t buf_size)
  *   48 8d 3d XX XX XX XX - lea rdi, [rip + disp32]
  *   0f 01 15 XX XX XX XX - lgdt [rip + disp32]
  *
- * Those bytes may vary between kernel builds and even boots
+ * Those bytes may vary between kernel builds and even boots.
  */
-
-#define KERNEL_TEXT_MASKS         \
+#define KERNEL_TEXT_MASKS        \
 	{ "xxxxxx????xxxxxx",    \
 	  "xxxxxx????xxx???",    \
 	  "xxxxxxxxxxxxxxxx",    \
