@@ -26,6 +26,7 @@
 #include <stdlib.h>
 #include <assert.h>
 #include <sched.h>
+#include <errno.h>
 #include <sys/user.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -140,26 +141,44 @@ int act(int act_fd, int code, int n, char *args)
  */
 
 /*
- * This function returns the maximum RAM physical address on the system or 0 in case of failure.
+ * This function returns the maximum RAM physical address on a x86_64 system
+ * or 0 in case of a failure.
  * The address is extracted from the memory map provided by the firmware.
  * The address is inclusive (see Documentation/ABI/testing/sysfs-firmware-memmap for more info).
+ * This function assumes that a single read() from sysfs gives full data, otherwise it fails.
  */
 unsigned long get_max_ram_phys_addr(void)
 {
-	unsigned long max_addr = 0;
-	unsigned long addr = 0;
-	char buf[32] = { 0 };
-	char path[64] = { 0 };
-	ssize_t bytes = 0;
-	int fd = -1;
 	int i = 0;
+	unsigned long max_addr = 0;
 
 	for (i = 0;; i++) {
-		snprintf(path, sizeof(path), "/sys/firmware/memmap/%d/type", i);
+		int ret = 0;
+		char path[64] = { 0 }; /* string with enough space for storing
+					  /sys/firmware/memmap/%d/type or
+					  /sys/firmware/memmap/%d/end */
+		int fd = -1;
+		ssize_t bytes = 0;
+		char system_ram_type[] = "System RAM\n";
+		char buf[32] = { 0 }; /* string with enough space for storing
+					 system_ram_type or end address */
+		unsigned long addr = 0;
+		char newline = 0;
+
+		ret = snprintf(path, sizeof(path), "/sys/firmware/memmap/%d/type", i);
+		if (ret < 0 || (size_t)ret >= sizeof(path)) {
+			printf("[-] failed to generate the memmap type path\n");
+			return 0;
+		}
 
 		fd = open(path, O_RDONLY);
-		if (fd < 0)
-			break;
+		if (fd < 0) {
+			if (errno != ENOENT) {
+				perror("[-] open memmap type failed");
+				return 0;
+			}
+			break; /* we have handled all firmware memmap entries */
+		}
 
 		bytes = read(fd, buf, sizeof(buf) - 1);
 		close(fd);
@@ -168,15 +187,26 @@ unsigned long get_max_ram_phys_addr(void)
 			return 0;
 		}
 
-		buf[bytes] = 0;
-		if (strncmp(buf, "System RAM\n", sizeof("System RAM\n")) != 0)
+		if (buf[bytes - 1] != '\n') {
+			printf("[-] failed to read a full line from the memmap type\n");
+			return 0;
+		}
+
+		buf[bytes] = 0; /* since read() didn't return a null-terminated string */
+
+		/* Compare with system_ram_type including null byte */
+		if (strncmp(buf, system_ram_type, sizeof(system_ram_type)) != 0)
 			continue;
 
-		snprintf(path, sizeof(path), "/sys/firmware/memmap/%d/end", i);
+		ret = snprintf(path, sizeof(path), "/sys/firmware/memmap/%d/end", i);
+		if (ret < 0 || (size_t)ret >= sizeof(path)) {
+			printf("[-] failed to generate the memmap end path\n");
+			return 0;
+		}
 
 		fd = open(path, O_RDONLY);
 		if (fd < 0) {
-			perror("[-] open memmap end");
+			perror("[-] open memmap end failed");
 			return 0;
 		}
 
@@ -187,9 +217,15 @@ unsigned long get_max_ram_phys_addr(void)
 			return 0;
 		}
 
-		buf[bytes] = 0;
-		if (sscanf(buf, "%lx", &addr) != 1) {
+		buf[bytes] = 0; /* since read() didn't return a null-terminated string */
+
+		if (sscanf(buf, "%lx%c", &addr, &newline) != 2) {
 			printf("[-] invalid memmap end address\n");
+			return 0;
+		}
+
+		if (newline != '\n') {
+			printf("[-] failed to read a full line from the memmap end\n");
 			return 0;
 		}
 
@@ -197,10 +233,8 @@ unsigned long get_max_ram_phys_addr(void)
 			max_addr = addr;
 	}
 
-	if (max_addr == 0) {
+	if (max_addr == 0)
 		printf("[-] failed to read memmap RAM entries\n");
-		return 0;
-	}
 
 	return max_addr;
 }
